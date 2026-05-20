@@ -12,13 +12,21 @@ _.path = ['./node_modules/.bin']
 _.python.venv = { path = '.venv' }
 
 [hooks]
+# Files needing frequent updates.
+# See hooks/post_gen_project.bash for files initialized once but rarely updated.
+# WARNING: some kind of non-BASH shell on GitHub Actions
 postinstall = """
 set -o errexit -o nounset
-npm clean-install --no-audit --no-fund &
+[ -d .git ] || git init
+npm install --no-audit --no-fund &
 npm_pid=$!
+# dup :287 tasks.uv-pip-compile
+uv pip compile --all-extras --output-file requirements.txt --quiet \
+    --python-platform linux pyproject.toml
 uv venv --allow-existing --no-progress
 uv pip sync requirements.txt
 wait "$npm_pid"
+mise generate pre-commit > .git/hooks/pre-commit
 """
 
 # Prerequisite tasks
@@ -47,13 +55,15 @@ run = '''
 #!/usr/bin/env bash
 set -o errexit -o nounset -o pipefail
 tool=${1:?missing executable}
+set -o noglob
 eval "glob=(${2:?missing source glob})"
+set +o noglob
 shift 2
 command_args=$*
 set -- $(
-    git grep --files-with-matches -I -e '' -- "${glob[@]}" \
+    git grep --color=never --files-with-matches -I -e '' -- "${glob[@]}" \
         | grep --invert-match --extended-regexp --file <(
-            grep --invert-match '^#' .biobuddies/autoformat-excludes
+            sed -nE '/^#|^$/!p' .biobuddies/autoformat-excludes
         ) || [[ $? -eq 1 ]]
 )
 [[ $# -eq 0 ]] && exit 0
@@ -156,6 +166,7 @@ exit 1
 """
 
 [tasks.prettier-write]
+# Markdown skipped to conserve vertical space
 run = 'mise run-on-sources prettier "*.{html,j2.html,js,json,jsx,toml,ts,tsx,yaml}" --write "$@"'
 
 [tasks.pyrefly]
@@ -165,7 +176,7 @@ run = 'mise run-on-sources pyrefly "*.py{,i}" check "$@"'
 run = 'mise run-on-sources ruff "*.py{,i}" check --force-exclude --fix "$@"'
 
 [tasks.ruff-format]
-run = 'mise run-on-sources ruff "*.py{,i}" format --force-exclude "$@"'
+run = 'mise run-on-sources ruff "*.{md,py,pyi}" format --force-exclude "$@"'
 
 [tasks.set-environment]
 run = """
@@ -232,7 +243,7 @@ TF_VAR_giha=$(mise giha) TF_VAR_tabr=$(mise tabr) TF_WORKSPACE="$envi" \
 run = '''
 #!/usr/bin/env bash
 set -o errexit -o nounset -o pipefail
-pytest --cov${PYTEST_COV-} \
+python -m pytest --cov${PYTEST_COV-} \
     --cov-report=term-missing:skip-covered --verbose "$@"
 '''
 
@@ -276,17 +287,15 @@ run = 'typos --write-changes --config .biobuddies/typos.toml "$@"'
 [tasks.uv-pip-check]
 run = 'uv pip check "$@"'
 
+# dup :22 hooks.postinstall
 [tasks.uv-pip-compile]
 run = '''
-uv pip compile --all-extras --output-file requirements.txt \
+uv pip compile --all-extras --output-file requirements.txt --quiet \
     --python-platform linux pyproject.toml "$@"
 '''
 
 [tasks.update-lock-files]
-depends = [
-    'npm-package-lock',
-    'uv-pip-compile',
-]
+depends = ['npm-package-lock', 'uv-pip-compile']
 
 [tasks.validate-pyproject]
 run = 'validate-pyproject pyproject.toml "$@"'
