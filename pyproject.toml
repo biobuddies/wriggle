@@ -33,6 +33,8 @@ test = [
     'pytest-cov',
 ]
 
+[tool.pytest.ini_options]
+norecursedirs = ['.venv', 'node_modules', '{{cookiecutter.dot}}']
 
 [tool.basedpyright]
 extends = '.biobuddies/basedpyright.toml'

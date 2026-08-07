@@ -14,6 +14,14 @@ simplest:
     - Use whole words like `index` and `--long-command-line-arguments`
     - Verbs over nouns
     - Avoid abbreviations like `i`
+    - Four Letter AbbreviatioNs (FLANs):
+        - COdeNAme (CONA)
+        - ENVIronment (ENVI)
+        - Fully Qualified Domain Name (FQDN)
+        - GIt HAsH (GIHA)
+        - ORGanizatioN (ORGN)
+        - ROLE (ROLE)
+        - TAg/BRanch (TABR)
     - Avoid substring matches
 * Chain function calls
 * Use the ternary operator
@@ -59,9 +67,22 @@ simplest:
           `git branch --set-upstream-to=origin/main`)
         * `git pull` discovers new commits and rebases because `pull.rebase=true`
         * `git push` publishes to the current branch name because `push.default=current`
+    - Omit any `$BRAND/` prefix from branch names: the slash breaks many contexts, especially
+      subdomains, and the branding wastes space that must describe the changes
     - Use `git commit --all --amend --no-edit` and squash/fixup to iterate on commits
     - `GIT_SEQUENCE_EDITOR=:` or similar to avoid interactive commands; stdin is unreliable
     - Follow .github/pull_request_template.md for commit messages / top Pull Request comments
+        * Report testing as one of:
+            - `Existing automated tests only`
+            - `Added automated test...`
+            - A procedure future contributors can reproduce:
+              ```
+              # Manual test procedure
+              commands
+              to_reproduce
+              ```
+        * Never waste space counting or automating existing automated tests
+        * Remove headers for empty Pull Request sections
     - Given a stack of local commits
         * Fan each local commit out to its own remote branch
         * Base each Pull Request on the previous branch

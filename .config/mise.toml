@@ -17,7 +17,7 @@ _.python.venv = { path = '.venv' }
 # WARNING: some kind of non-BASH shell on GitHub Actions
 postinstall = """
 set -o errexit -o nounset
-[ -d .git ] || git init
+[ -d .git ] || git init --initial-branch=main
 npm install --no-audit --no-fund &
 npm_pid=$!
 # dup :287 tasks.uv-pip-compile
@@ -27,6 +27,7 @@ uv venv --allow-existing --no-progress
 uv pip sync requirements.txt
 wait "$npm_pid"
 mise generate pre-commit > .git/hooks/pre-commit
+chmod +x .git/hooks/pre-commit
 """
 
 # Prerequisite tasks
@@ -42,6 +43,9 @@ elif [[ ${GITHUB_ACTIONS-} ]]; then echo github
 else echo local
 fi
 """
+
+[tasks.fqdn]
+run = ''
 
 [tasks.giha]
 run = 'git describe --abbrev=40 --always --dirty --match=-'
@@ -75,12 +79,18 @@ set -- $(
 run = '''
 #!/usr/bin/env bash
 set -o errexit -o nounset -o pipefail
-if [[ ${GITHUB_HEAD_REF-} ]]; then echo "$GITHUB_HEAD_REF"
-elif [[ ${GITHUB_REF_NAME-} ]]; then echo "$GITHUB_REF_NAME"
+if [[ ${GITHUB_HEAD_REF-} ]]; then tabr="$GITHUB_HEAD_REF"
+elif [[ ${GITHUB_REF_NAME-} ]]; then tabr="$GITHUB_REF_NAME"
 else
-    git describe --all --dirty --exact-match 2>/dev/null \
-        | sed -En '/-dirty$/ q; s,(remotes/[^/]+|heads|tags)/,,p'
+    # 128 if no commits yet
+    tabr=$(git describe --all --dirty --exact-match 2>/dev/null \
+        | sed -En '/-dirty$/ q; s,(remotes/[^/]+|heads|tags)/,,p') || [[ $? -eq 128 ]]
 fi
+if [[ $tabr == */* ]]; then
+    echo 'Slashes overcomplicate preview deployments.' >&2
+    exit 1
+fi
+if [[ $tabr ]]; then echo "$tabr"; fi
 '''
 
 [tasks.tinit]
@@ -108,12 +118,16 @@ run = 'mise run-on-sources basedpyright "*.py{,i}" --level error "$@"'
 run = '''
 #!/usr/bin/env bash
 set -o errexit -o nounset -o pipefail
+tabr=$(mise tabr)
 if [[ ${1-} =~ ^(-e|--edit)$ ]]; then
     template=${2:-$HOME/code/measles}
+elif [[ ${CONA-$(mise cona)} == measles && ${ORGN-$(mise orgn)} == biobuddies \
+    && $tabr != main ]]; then
+    template=.
 else
     template=https://github.com/biobuddies/measles.git
 fi
-cookiecutter --config-file .cookiecutter.yaml --no-input --overwrite-if-exists "$template"
+cookiecutter --config-file .cookiecutter.yaml --no-input --overwrite-if-exists $template
 '''
 
 [tasks.django-upgrade]
@@ -185,6 +199,7 @@ set -o errexit -o nounset -o pipefail
 cat <<EOD | tee -a "${GITHUB_ENV:-/tmp/flan.ini}"
 CONA=wriggle
 ENVI=$(mise envi)
+FQDN=$(mise fqdn)
 GIHA=$(mise giha)
 ORGN=biobuddies
 ROLE=${ROLE-}
@@ -214,6 +229,7 @@ cat <<EOD | tee "${GITHUB_STEP_SUMMARY:-/dev/null}"
 | ------------ | ---- | ------------ |
 | COdeNAme     | CONA | wriggle |
 | ENVIronment  | ENVI | $(mise envi) |
+| Fully Qualified Domain Name | FQDN | $(mise fqdn) |
 | GIt HAsH     | GIHA | $(mise giha) |
 | ORGanizatioN | ORGN | biobuddies |
 | ROLE         | ROLE | ${ROLE-} |
@@ -292,6 +308,7 @@ run = 'uv pip check "$@"'
 run = '''
 uv pip compile --all-extras --output-file requirements.txt --quiet \
     --python-platform linux pyproject.toml "$@"
+[[ $(mise envi) != local ]] || git add requirements.txt
 '''
 
 [tasks.update-lock-files]
@@ -307,7 +324,9 @@ run = 'mise x -- gh run list --branch $(git branch --show-current) --limit 1 --j
 run = 'mise run-on-sources yamllint \*.yaml "$@"'
 
 # Task collections
-[tasks.pre-commit-fast]
+# Would name this pre-commit-fast to avoid substring-matching identifiers, but mise's built-in
+# hook generator defaults to this name
+[tasks.pre-commit]
 depends = [
     # line changers
     'django-upgrade',
@@ -331,22 +350,36 @@ depends = [
     'validate-pyproject',
     'yamllint',
 ]
-run = 'git diff --color=always --exit-code'
-
-[tasks.pre-commit]
-depends = ['pre-commit-fast']
+run = '''
+#!/usr/bin/env bash
+set -o errexit -o nounset -o pipefail
+# dup :365 tasks.pre-commit-all
+[[ $(mise envi) == local ]] || { git diff --color=always --exit-code; exit $?; }
+# Stage once where the parallel run-on-sources tasks join; concurrent git add raced index.lock
+# dup :68 tasks.run-on-sources
+mapfile -t staged < <(
+    git diff --name-only \
+        | grep --invert-match --extended-regexp --file <(
+            sed -nE '/^#|^$/!p' .biobuddies/autoformat-excludes
+        ) || [[ $? -eq 1 ]]
+)
+[[ -z ${staged[*]} ]] || git add -- "${staged[@]}"
+git diff --cached --quiet || echo Auto-staged modifications
+'''
 
 [tasks.pre-commit-all]
-depends = [
-    'cookiecutter',    # needs Internet
-    'pre-commit-fast',
-    'uv-pip-compile',  # needs Internet
-]
-run = 'git diff --color=always --exit-code'
+run = '''
+#!/usr/bin/env bash
+set -o errexit -o nounset -o pipefail
+mise cookiecutter "$@"  # needs Internet
+mise pre-commit "$@"
+mise uv-pip-compile  # needs Internet
+# dup :353 tasks.pre-commit
+[[ $(mise envi) == local ]] || { git diff --color=always --exit-code; exit $?; }
+git diff --cached --quiet || echo Auto-staged modifications
+'''
 
 [tools]
-'aqua:tofuutils/tenv' = '4.9.3'
-gh = 'latest'
+# latest gh from ~/.config/mise/config.toml
 node = '22'
-python = '3.12'
-uv = '0.10.10'
+uv = '0.11.30'
