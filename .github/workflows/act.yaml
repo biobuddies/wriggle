@@ -123,7 +123,7 @@ jobs:
               run: |
                   expected=$(git ls-remote --refs origin refs/heads/prod | cut -f 1)
                   # shellcheck disable=SC2086 # git ls-remote supplies a SHA or an empty value.
-                  git push --force-with-lease=refs/heads/prod:$expected origin HEAD:prod
+                  git push --force-with-lease=refs/heads/prod:$expected origin HEAD:refs/heads/prod
 
 on: # yamllint disable-line rule:truthy
     pull_request:
